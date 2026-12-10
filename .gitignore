@@ -1,0 +1,7 @@
+build/
+*.vvp
+*.vcd
+*.wdb
+.Xil/
+vivado*.jou
+vivado*.log
