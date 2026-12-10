@@ -4,16 +4,33 @@ A Verilog RTL core that encrypts and decrypts 64-bit blocks with a 128-bit key. 
 
 ## Workflow
 
-1. **Load inputs.** After reset, pulse `start` while the core is idle. It captures the input block, key and `mode` (0 for encryption, 1 for decryption).
-2. **Run 32 iterations.** The controller enters `RUN` and feeds the updated data halves and running sum back through the same round circuit once per clock.
-3. **Return the result.** The final iteration writes `data_out`. In `FINISH`, the controller clears `busy` and pulses `done` for one clock.
-4. **Verify the output.** The self-checking testbench compares the ciphertext to a published reference vector, then decrypts it and checks that the original block is recovered.
+```mermaid
+flowchart TD
+    A["Input: 64-bit block, 128-bit key, and mode"] -->|"start in IDLE"| B["Load block, key, mode, and initial sum"]
+    B --> C["RUN: apply one TEA iteration"]
+    C --> D{"32 iterations complete?"}
+    D -->|"No: feed back the updated block and sum"| C
+    D -->|"Yes: latch the final block"| E["FINISH: clear busy and pulse done"]
+    E --> F["Output: 64-bit ciphertext or recovered plaintext"]
+```
+
+1. **Load.** Pulse `start` in `IDLE`. The core latches its inputs and initializes the running sum for encryption or decryption.
+2. **Iterate.** In `RUN`, the same combinational round circuit processes one iteration each clock. The controller holds `busy` high and counts 32 iterations.
+3. **Finish.** The 32nd iteration latches `data_out`. On the next clock, `FINISH` clears `busy` and pulses `done` for one cycle.
+4. **Verify.** The testbench checks the ciphertext against a published reference vector, then feeds it back through the core and checks the recovered plaintext.
 
 ## Problem solved
 
 An unrolled TEA design would duplicate the round logic for all 32 iterations. We used a round counter, registers and a three-state FSM to reuse one datapath. The design reduces the number of round circuit instances and takes one clock per iteration.
 
 The first Vivado round-trip test exposed a separate correctness issue. The decryption datapath decremented the running sum before calculating the second half-round and produced `BDA3BC71DCEB5CD8` instead of the original block. We traced the mismatch to the update order and corrected the RTL so both half-rounds use the current sum before subtracting `DELTA`.
+
+## Advantages
+
+- **Hardware reuse.** One round circuit serves all 32 iterations and both operating modes, avoiding a separate datapath for each iteration.
+- **Predictable timing.** Each block takes 32 iteration cycles followed by a completion cycle, with `busy` and `done` marking progress.
+- **Clear integration interface.** The top-level module exposes the input block, key, mode and completion signals through a single interface.
+- **Reproducible verification.** The self-checking testbench validates both the reference ciphertext and the recovered plaintext.
 
 ## Architecture
 
@@ -121,5 +138,3 @@ Look for `ENCRYPTION PASSED` and `DECRYPTION PASSED`. In Vivado, add `rtl/*.v` a
 *Decryption comparison and signal monitor.*
 
 </details>
-
-Developed as a Group 18 SystemVerilog coursework project at SRM University-AP for RTL design and verification practice.
