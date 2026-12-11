@@ -1,6 +1,6 @@
 # Hardware TEA Encryption
 
-A Verilog RTL implementation of the Tiny Encryption Algorithm (TEA) that encrypts and decrypts 64-bit blocks using a 128-bit key. One combinational round datapath handles both modes and is reused across all 32 iterations. The [waveform gallery](#simulation-waveforms-and-vivado-captures) at the end shows the top-level interface, core controller and round datapath.
+A Verilog RTL implementation of the Tiny Encryption Algorithm (TEA) that encrypts and decrypts 64-bit blocks using a 128-bit key. One combinational round datapath handles both modes and is reused across all 32 iterations. The [original Vivado waveform](#simulation-waveforms-and-vivado-captures) at the end shows the top-level signals during encryption and decryption.
 
 ## Architecture and timing
 
@@ -54,36 +54,16 @@ Look for `ENCRYPTION PASSED` and `DECRYPTION PASSED`. In Vivado, use `tea_top` a
 
 ## Simulation waveforms and Vivado captures
 
-The four waveforms below were generated from the Icarus VCD trace of the corrected RTL.
+![Original Vivado behavioral simulation showing the clock, reset, start, mode, input, key, output, busy and done signals during encryption and decryption](docs/images/original-vivado-waveform.jpeg)
 
-### Top-level interface
+*Figure 14 from the Group 18 project report. The original Vivado capture covers 0–736 ns and shows both operations.*
 
-Both transactions are visible in one trace. Output changes to the known ciphertext during encryption and returns to zero during decryption.
+| Operation | What the waveform shows |
+| --- | --- |
+| Encryption (`mode = 0`) | The all-zero block and key produce the expected ciphertext `41EA3A0A94BAA940`. |
+| Decryption (`mode = 1`) | The ciphertext is fed back with the same key. The first RTL version outputs `BDA3BC71DCEB5CD8`, which exposed the running-sum bug. |
 
-![Top-level signals showing reset, start, mode, busy, done, input block and verified output block for both transactions](docs/images/waveform-top.png)
-
-### Core controller
-
-The round counter traverses 0–31 for each transaction. The close-up shows the `RUN` → `FINISH` → `IDLE` transition and the completion pulse.
-
-![Core waveforms for the clock, start, FSM state, round counter, busy and done across both transactions](docs/images/waveform-controller.png)
-
-![Close-up of the final encryption iteration and the one-clock done pulse](docs/images/waveform-completion.png)
-
-### Round datapath
-
-The zoomed trace shows the final decryption iterations. At 705 ns, the core latches zero into both data halves and advances the running sum to zero.
-
-![Decryption round signals showing current and next running sum and both 32-bit data halves](docs/images/waveform-round.png)
-
-<details>
-<summary>Original Vivado behavioral waveform</summary>
-
-The original capture records the passing encryption check and the decryption failure that led to the running-sum fix.
-
-![Original Vivado waveform showing the first-version decryption failure](docs/images/original-vivado-waveform.jpeg)
-
-</details>
+In both operations, `busy` stays high while the core processes the block, and `done` pulses for one clock at completion. The [corrected RTL results](#verified-simulation-results) above show the passing decryption round trip in Icarus Verilog.
 
 <details>
 <summary>Architecture, control FSM and Vivado elaboration</summary>
