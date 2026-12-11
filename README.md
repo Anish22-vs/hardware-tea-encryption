@@ -1,45 +1,48 @@
 # Hardware TEA Encryption
 
-A Verilog RTL core that encrypts and decrypts 64-bit blocks with a 128-bit key. The design reuses **one combinational round circuit across 32 iterations**. The published RTL passes a known-answer encryption test and a decryption round trip in Icarus Verilog.
+A Verilog RTL implementation of the Tiny Encryption Algorithm (TEA) that encrypts and decrypts 64-bit blocks using a 128-bit key. One combinational round datapath handles both modes and is reused across all 32 iterations. The [waveform gallery](#simulation-waveforms-and-vivado-captures) at the end shows the top-level interface, core controller and round datapath.
 
-## Workflow
+## Architecture and timing
 
 ```mermaid
 flowchart TD
-    A["Input: 64-bit block, 128-bit key, and mode"] -->|"start in IDLE"| B["Load block, key, mode, and initial sum"]
-    B --> C["RUN: apply one TEA iteration"]
+    A["64-bit input block, 128-bit key and mode"] -->|"start in IDLE"| B["Latch inputs and initialize the running sum"]
+    B --> C["Apply one TEA iteration per clock"]
     C --> D{"32 iterations complete?"}
-    D -->|"No: feed back the updated block and sum"| C
-    D -->|"Yes: latch the final block"| E["FINISH: clear busy and pulse done"]
-    E --> F["Output: 64-bit ciphertext or recovered plaintext"]
+    D -->|"No: feed back the updated halves and sum"| C
+    D -->|"Yes: latch data_out"| E["FINISH clears busy and pulses done"]
+    E --> F["64-bit ciphertext or recovered plaintext"]
 ```
 
-## Design and verification
+| Block | Role |
+| --- | --- |
+| [`tea_top`](rtl/tea_top.v) | Exposes the block, key, mode and handshake ports. Set `mode=0` for encryption or `mode=1` for decryption. |
+| [`tea_core`](rtl/tea_core.v) | Latches the input block and key, stores the intermediate data halves and sum, and advances the round counter through 32 iterations. |
+| [`tea_round`](rtl/tea_round.v) | Computes the next data halves and running sum. Encryption adds `DELTA` before updating the halves. Decryption uses the current sum for both halves, then subtracts `DELTA`. |
+| [`tea_testbench`](sim/tea_testbench.v) | Applies an all-zero test vector, checks the ciphertext and feeds it back to verify the recovered plaintext. |
 
-- **Hardware reuse.** A three-state FSM controls one round circuit for both encryption and decryption. Each block takes 32 iteration cycles followed by a completion cycle.
-- **Decryption fix.** A failed round trip in Vivado exposed an early running-sum update. The corrected RTL uses the current sum for both halves before subtracting `DELTA`.
-- **Repeatable tests.** A self-checking testbench validates encryption against a published vector and checks that decryption recovers the original block.
+The input is accepted on a rising clock edge in `IDLE`. The next 32 rising edges apply the iterations. The final iteration latches `data_out`. On the following edge, `busy` goes low and `done` pulses high for one clock.
 
-## Architecture
+## Advantages
 
-![TEA block diagram showing the data and sum registers feeding back through one combinational round circuit](docs/images/tea-architecture.png)
-
-*The core separates the combinational round datapath from the registers and control logic.*
-
-![FSM diagram with IDLE, RUN and FINISH states](docs/images/control-fsm.jpeg)
+- **Hardware reuse.** The iterative design shares one round datapath across both modes and all iterations, avoiding duplication of the round logic in a fully unrolled design.
+- **Predictable latency.** The controller uses 32 iteration cycles plus one completion cycle after input capture. The `busy` and `done` signals let a caller track each operation.
+- **Straightforward verification.** Separate wrapper, controller and round modules make it possible to inspect the interface, state transitions and arithmetic independently. A self-checking testbench gives repeatable results.
 
 ## Verified simulation results
 
-Both checks passed on the corrected RTL with Icarus Verilog 12.0. The testbench uses an all-zero 128-bit key for both operations.
+Both checks passed on the corrected RTL in Icarus Verilog 12.0. The testbench uses an all-zero 128-bit key.
 
 | Check | Input block | Expected and observed output |
 | --- | --- | --- |
 | Known-answer encryption | `0000000000000000` | `41EA3A0A94BAA940` |
 | Decryption round trip | `41EA3A0A94BAA940` | `0000000000000000` |
 
+The initial Vivado round trip exposed a running-sum ordering bug. The original decryption code decremented the sum too early. The corrected round datapath uses the current sum for both half-rounds before subtracting `DELTA`.
+
 ## Run the simulation
 
-With Icarus Verilog installed, run these commands from the repository root:
+With Icarus Verilog installed, run from the repository root.
 
 ```sh
 mkdir -p build
@@ -47,19 +50,75 @@ iverilog -g2005 -Wall -s tea_testbench -o build/tea_testbench.vvp rtl/*.v sim/te
 vvp build/tea_testbench.vvp
 ```
 
-Look for `ENCRYPTION PASSED` and `DECRYPTION PASSED`. For Vivado behavioral simulation, use `tea_top` as the design top and `tea_testbench` as the simulation top.
+Look for `ENCRYPTION PASSED` and `DECRYPTION PASSED`. In Vivado, use `tea_top` as the design top and `tea_testbench` as the simulation top. The coursework RTL elaboration targeted the Artix-7 `xc7a35tcpg236-1`.
 
-## RTL files
+## Simulation waveforms and Vivado captures
 
-| File | Role |
-| --- | --- |
-| [tea_round.v](rtl/tea_round.v) | Combinational round datapath |
-| [tea_core.v](rtl/tea_core.v) | Registers, round counter and control FSM |
-| [tea_top.v](rtl/tea_top.v) | Top-level block, key, mode and handshake interface |
-| [tea_testbench.v](sim/tea_testbench.v) | Known-answer and round-trip tests |
+The four waveforms below were generated from the Icarus VCD trace of the corrected RTL.
 
-## Vivado schematic
+### Top-level interface
 
-![Elaborated TEA top-level schematic and external ports](docs/images/vivado-top-schematic.jpeg)
+Both transactions are visible in one trace. Output changes to the known ciphertext during encryption and returns to zero during decryption.
 
-The design was elaborated for the Artix-7 `xc7a35tcpg236-1`.
+![Top-level signals showing reset, start, mode, busy, done, input block and verified output block for both transactions](docs/images/waveform-top.png)
+
+### Core controller
+
+The round counter traverses 0–31 for each transaction. The close-up shows the `RUN` → `FINISH` → `IDLE` transition and the completion pulse.
+
+![Core waveforms for the clock, start, FSM state, round counter, busy and done across both transactions](docs/images/waveform-controller.png)
+
+![Close-up of the final encryption iteration and the one-clock done pulse](docs/images/waveform-completion.png)
+
+### Round datapath
+
+The zoomed trace shows the final decryption iterations. At 705 ns, the core latches zero into both data halves and advances the running sum to zero.
+
+![Decryption round signals showing current and next running sum and both 32-bit data halves](docs/images/waveform-round.png)
+
+<details>
+<summary>Original Vivado behavioral waveform</summary>
+
+The original capture records the passing encryption check and the decryption failure that led to the running-sum fix.
+
+![Original Vivado waveform showing the first-version decryption failure](docs/images/original-vivado-waveform.jpeg)
+
+</details>
+
+<details>
+<summary>Architecture, control FSM and Vivado elaboration</summary>
+
+![TEA architecture showing feedback through one combinational round](docs/images/tea-architecture.png)
+
+![Controller diagram showing IDLE, RUN and FINISH](docs/images/control-fsm.jpeg)
+
+![Vivado top-level elaboration showing the TEA core instance and external ports](docs/images/vivado-top-schematic.jpeg)
+
+![Vivado schematic of the iterative core](docs/images/vivado-core-schematic.jpeg)
+
+![Expanded Vivado schematic and elaboration report](docs/images/vivado-elaboration.jpeg)
+
+![Original Vivado coursework power estimate](docs/images/vivado-power-estimate.png)
+
+</details>
+
+<details>
+<summary>Original RTL and testbench screenshots</summary>
+
+![Round module declarations and encryption branch](docs/images/round-encryption.jpeg)
+
+![Original decryption branch captured before the sum-order fix](docs/images/original-round-decryption.jpeg)
+
+![Core module ports, data registers and state declarations](docs/images/core-registers.jpeg)
+
+![IDLE branch capturing the input block, key and initial sum](docs/images/idle-input-load.jpeg)
+
+![Wrapper connecting external ports to the core](docs/images/top-wrapper.jpeg)
+
+![Testbench signal declarations and device instantiation](docs/images/testbench-signals.jpeg)
+
+![Testbench clock generator and initialization](docs/images/testbench-clock.jpeg)
+
+![Testbench decryption comparison and signal monitor](docs/images/testbench-decryption-check.jpeg)
+
+</details>
