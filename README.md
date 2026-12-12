@@ -1,4 +1,4 @@
-# Hardware TEA Encryption
+# RTL Design and Verification of Tiny Encryption Algorithm (TEA)
 
 A Verilog RTL implementation of the Tiny Encryption Algorithm (TEA) that encrypts and decrypts 64-bit blocks using a 128-bit key. One combinational round datapath handles both modes and is reused across all 32 iterations. The [original Vivado waveform](#simulation-waveforms-and-vivado-captures) at the end shows the top-level signals during encryption and decryption.
 
